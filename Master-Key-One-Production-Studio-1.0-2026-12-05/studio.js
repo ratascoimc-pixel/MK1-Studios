@@ -1,0 +1,7 @@
+'use strict';
+const form=document.querySelector('#generate'), script=document.querySelector('#script'), count=document.querySelector('#count'), result=document.querySelector('#result'), go=document.querySelector('#go'), player=document.querySelector('#player'), link=document.querySelector('#download');
+const preset=script.value; let audioUrl;
+function update(){count.textContent=`${script.value.length} / ${script.maxLength} characters`;}
+script.addEventListener('input',update); update();
+document.querySelector('#preset').addEventListener('click',()=>{script.value=preset;document.querySelector('#product').value='LEADZ';update();});
+form.addEventListener('submit',async e=>{e.preventDefault();if(go.disabled)return;go.disabled=true;result.textContent='Generating Sage narration…';player.pause();player.hidden=true;link.hidden=true;if(audioUrl)URL.revokeObjectURL(audioUrl);try{const res=await fetch('/generate',{method:'POST',body:new URLSearchParams(new FormData(form)),credentials:'same-origin'});if(!res.ok){result.textContent=await res.text();return;}if(!res.headers.get('Content-Type')?.startsWith('audio/'))throw Error();audioUrl=URL.createObjectURL(await res.blob());player.src=audioUrl;player.hidden=false;link.href=audioUrl;link.download=res.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1]||'Meredith-narration.mp3';link.hidden=false;result.textContent='Narration ready. Listen, then download your MP3.';}catch{result.textContent='The request did not finish. Check the connection before trying again.';}finally{go.disabled=false;}});

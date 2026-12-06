@@ -1,0 +1,13 @@
+Hi, this is Meredith from Master Key One. Welcome to LEADZ! Let's get your two connections set up. Don't worry, you don't have to be a computer expert to do this.
+
+First, open Hunter dot I O and sign in, or create your account. Go to Account, then API. If you don't have an API key, create one. Copy the key, but keep it private. Now go back to LEADZ, open Connections, paste it into the Hunter API key field, and click Connect Hunter. When you see that the connection is successful, that's it! Now your Hunter is connected.
+
+While you're in Hunter, if you also plan to send emails directly through Hunter's own Sequences feature, open Email Sequences, go to the email accounts center, and click Add email account. Choose your email provider and follow the sign-in instructions. This is optional for LEADZ because LEADZ sends through its own email connection, not through Hunter Sequences.
+
+Now let's connect that business email in LEADZ. Return to Connections and select your supported email provider. For Gmail or Google Workspace, choose Connect Google slash Gmail. If Microsoft is available, choose Connect Microsoft slash Outlook. Sign in directly with your provider, review the permissions, and return to LEADZ. Once the connection is confirmed, you're all set!
+
+There's one more thing I'd like to show you. Every LEADZ campaign email has an unsubscribe link. If someone doesn't want to receive any more emails, they can click the link and confirm their request. LEADZ records that email address on your business's unsubscribe list and blocks future LEADZ campaign emails to that address, including follow-ups. If someone replies asking to be removed, LEADZ can recognize the request. You can also add an address manually, and you should do so if a request hasn't been recorded. Check your unsubscribe list to make sure every request is honored. This protection applies to campaigns managed by LEADZ, so honor those requests in your other email tools too.
+
+Now set your campaign limits, review your message and make sure your recipients and sending practices comply with your email provider's rules and applicable law. When you're ready, enable full automation. LEADZ runs in the cloud, so you don't have to leave your computer on. Pretty simple, right?
+
+I'm Meredith from Master Key One. Thanks for choosing LEADZ!
