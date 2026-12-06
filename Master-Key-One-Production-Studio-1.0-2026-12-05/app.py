@@ -54,12 +54,12 @@ def csrf_ok(data, expected):
 
 def response(start,status,body,typ='text/html; charset=utf-8',extra=()):
     if isinstance(body,str): body=body.encode('utf-8')
-    headers=[('Content-Type',typ),('Content-Length',str(len(body))),('Cache-Control','no-store'),('X-Content-Type-Options','nosniff'),('X-Frame-Options','DENY'),('Referrer-Policy','no-referrer'),('Content-Security-Policy',"default-src 'none'; style-src 'self'; script-src 'self'; media-src blob:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")]
+    headers=[('Content-Type',typ),('Content-Length',str(len(body))),('Cache-Control','no-store'),('X-Content-Type-Options','nosniff'),('X-Frame-Options','DENY'),('Referrer-Policy','no-referrer'),('Content-Security-Policy',"default-src 'none'; img-src 'self'; manifest-src 'self'; style-src 'self'; script-src 'self'; media-src blob:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")]
     if SECURE: headers.append(('Strict-Transport-Security','max-age=31536000'))
     start(status,headers+list(extra)); return [body]
 
 def page(content):
-    return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Master Key One | Production Studio</title><link rel="stylesheet" href="/style.css"></head><body><main><header><div class="mark">MK<span>1</span></div><div><div class="brand">MASTER KEY ONE</div><div class="sub">Private Production Studio</div></div><div class="private">Owner only</div></header>'+content+'<footer>Internal production tool · AI-generated voice · v1.0</footer></main></body></html>'
+    return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Master Key One | STUDIOZ</title><link rel="icon" href="/mk1-studioz.ico"><link rel="apple-touch-icon" href="/mk1-studioz-192.png"><link rel="manifest" href="/mk1-studioz.webmanifest"><link rel="stylesheet" href="/style.css"></head><body><main><header><div class="mark">MK<span>1</span></div><div><div class="brand">MASTER KEY ONE</div><div class="sub">Private Production Studio</div></div><div class="private">Owner only</div></header>'+content+'<footer>Internal production tool · AI-generated voice · v1.0</footer></main></body></html>'
 
 def login_page(csrf,message=''):
     return page('<section class="panel login"><h1>Studio sign in</h1><p>Use your private administrator password.</p><p class="notice">'+html.escape(message)+'</p><form method="post" action="/login"><input type="hidden" name="csrf" value="'+html.escape(csrf)+'"><label for="password">Administrator password</label><input id="password" name="password" type="password" autocomplete="current-password" required maxlength="256"><button>Sign in</button></form></section>')
@@ -118,6 +118,9 @@ def app(env,start):
     path=env.get('PATH_INFO','/'); method=env.get('REQUEST_METHOD','GET')
     if method=='GET' and path in ('/style.css','/studio.js'):
         return response(start,'200 OK',(ROOT/path[1:]).read_bytes(),'text/css; charset=utf-8' if path.endswith('.css') else 'application/javascript; charset=utf-8')
+    if method=='GET' and path in ('/mk1-studioz.ico','/mk1-studioz-192.png','/mk1-studioz-512.png','/mk1-studioz.webmanifest'):
+        mime='image/x-icon' if path.endswith('.ico') else ('application/manifest+json' if path.endswith('.webmanifest') else 'image/png')
+        return response(start,'200 OK',(ROOT/path[1:]).read_bytes(),mime)
     if method=='GET' and path=='/healthz': return response(start,'200 OK','ok','text/plain')
     if len(PASSWORD)<16: return response(start,'503 Service Unavailable',page('<section class="panel"><h1>Studio setup required</h1><p>Set a private administrator password of at least 16 characters in Render Environment.</p></section>'))
     session=cookie_value(env,'studio_session'); signed_in=valid(session,'session')
