@@ -1,0 +1,24 @@
+<link rel="stylesheet" href="/popup.css">
+<nav class="studio-nav" aria-label="Studio workspaces"><a href="/">Narration</a><a href="/pop-out" aria-current="page">POP-OUT STUDIO</a></nav>
+<div class="intro"><div><h1>POP-OUT STUDIO</h1><p>Turn photos, products and avatars into short animated ads.</p></div><form method="post" action="/logout"><input type="hidden" name="csrf" value="__CSRF__"><button class="secondary">Sign out</button></form></div>
+<div class="pop-layout">
+<section class="panel pop-controls">
+<form id="popForm" data-ai="__AI_READY__">
+<input type="hidden" id="popCsrf" value="__CSRF__">
+<label for="popImage">Image or avatar photo</label><input type="file" id="popImage" accept="image/png,image/jpeg,image/webp" required><p class="fine">PNG, JPEG or WebP · up to 4 MB. Transparent PNGs work best for cutout effects.</p>
+<label for="popEffect">Animation</label><select id="popEffect"><option value="screen">Screen escape</option><option value="breakout">Product breakout</option><option value="reach">Reach toward viewer</option><option value="logo">Logo reveal</option><option value="custom">Custom direction</option></select>
+<div class="two"><div><label for="popShape">Format</label><select id="popShape"><option value="square">Square · feed</option><option value="portrait">Vertical · reels</option><option value="landscape">Landscape · video</option></select></div><div><label for="popDuration">Duration</label><select id="popDuration"><option>5</option><option selected>8</option><option>10</option></select></div></div>
+<label for="popBrand">Business name</label><input id="popBrand" maxlength="65" placeholder="A1 Advertising & Designs">
+<label for="popHeadline">Headline</label><input id="popHeadline" maxlength="85" placeholder="Break out of the ordinary.">
+<label for="popWebsite">Website or call to action</label><input id="popWebsite" maxlength="70" placeholder="Your website">
+<div class="pop-brand"><label for="popColor">Brand color</label><input id="popColor" type="color" value="#ff8b29"><button class="secondary" id="saveBrand" type="button">Save branding</button><button class="secondary" id="loadBrand" type="button">Load branding</button></div>
+<label for="popDirection">AI movement direction (optional)</label><textarea id="popDirection" maxlength="600" rows="3" placeholder="He grabs the phone frame and climbs out, then points toward the viewer."></textarea>
+<label for="popMode">Generation mode</label><select id="popMode"><option value="local">Motion effects · no AI charges</option><option value="ai">AI cinematic motion · external credits</option></select>
+<p id="popModeInfo" class="fine">Motion effects animate the whole image or transparent cutout, not individual limbs.</p>
+<div id="popAIConsent" hidden><label class="pop-check"><input id="popPermission" type="checkbox"> I own or have permission to animate this image.</label><label class="pop-check"><input id="popPaid" type="checkbox"> I approve sending this image to Runway and using its paid credits.</label></div>
+<button id="popGo">Generate video</button><p id="popStatus" role="status" aria-live="polite"></p><button id="popCheck" class="secondary" type="button" hidden>Check AI job again</button>
+</form></section>
+<section class="panel pop-preview"><h2>Preview</h2><div class="pop-screen"><img id="popPhoto" alt="Source image preview" hidden><video id="popPlayer" controls playsinline preload="metadata" hidden></video><p id="popEmpty">Upload an image to start.</p></div>
+<div class="pop-downloads"><a class="download" id="popDownload" hidden>Download MP4</a><a class="download" id="popExternal" target="_blank" rel="noopener noreferrer" hidden>Open AI video / download</a><button id="popThumb" type="button" class="secondary" disabled>Save current frame as PNG</button></div>
+<p class="fine">Pause the video on the best moment, then save a clean portfolio thumbnail.</p><label for="popImport">Or import an existing MP4 to make a thumbnail</label><input id="popImport" type="file" accept="video/mp4,video/webm"><img id="popThumbnail" alt="Clean video thumbnail" hidden>
+</section></div><script src="/popup.js" defer></script>
