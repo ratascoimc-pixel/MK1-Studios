@@ -77,6 +77,40 @@ def api(path, method='GET', payload=None):
         raise CloudError('GPU service returned HTTP '+str(e.code)+'. Check the endpoint and job status.') from None
     except (OSError,ValueError): raise CloudError('GPU connection interrupted. Check the provider dashboard before submitting again.') from None
 
+def _worker_error(d):
+    """Only return bounded diagnostic text, never the input or video payload."""
+    parts=[]
+    def collect(value):
+        if isinstance(value,str):
+            parts.append(value[:16000])
+        elif isinstance(value,dict):
+            for k in ('error','message','detail','type','traceback','stack_trace','reason'):
+                if isinstance(value.get(k),str):
+                    parts.append(value[k][:16000])
+    collect(d.get('error'))
+    collect(d.get('errorMessage'))
+    collect(d.get('message'))
+    output=d.get('output')
+    if isinstance(output,dict):
+        collect(output.get('error'))
+        collect(output.get('message'))
+        collect(output.get('traceback'))
+    if not parts:
+        return 'Runpod reported a failed job but returned no diagnostic details. Check the request and worker logs before retrying.'
+    detail='\n'.join(parts)
+    c=config()
+    if c['key']:
+        detail=detail.replace(c['key'],'[redacted]')
+    detail=re.sub(r'(?i)(bearer\s+)[^\s,;]+',r'\1[redacted]',detail)
+    detail=re.sub(r'(?i)((?:api[_-]?key|access[_-]?token|password|secret)\s*[:=]\s*["\x27]?)[^\s,"\x27;]+',r'\1[redacted]',detail)
+    detail=re.sub(r'(?i)https?://[^\s<>"\x27]+','[URL redacted]',detail)
+    detail=re.sub(r'[A-Za-z0-9_+/=-]{100,}','[long value omitted]',detail)
+    detail=' '.join(detail.split())
+    if not detail:
+        return 'Runpod returned an empty error. Check the request and worker logs before retrying.'
+    # Traceback endings typically contain the actual exception.
+    return 'Runpod diagnostic: '+(detail if len(detail)<=1200 else '…'+detail[-1200:])
+
 def public_status(d):
     status=d.get('status','UNKNOWN')
     if status not in TERMINAL|{'IN_QUEUE','IN_PROGRESS'}: status='UNKNOWN'
@@ -84,7 +118,7 @@ def public_status(d):
     if status=='COMPLETED' and (not isinstance(o,dict) or not isinstance(o.get('video_b64'),str) or o.get('error')):
         status='FAILED'
     return {'status':status,'execution_ms':max(0,d.get('executionTime',0)) if type(d.get('executionTime')) in (int,float) else 0,
-            'message':'The worker did not return a playable video. Check its logs.' if status=='FAILED' else ''}
+            'message':_worker_error(d) if status=='FAILED' else ''}
 
 def submit(d):
     global ACTIVE
@@ -107,7 +141,9 @@ def submit(d):
 
 def status(jid):
     if not ID.fullmatch(jid): raise CloudError('Invalid job ID.')
-    return public_status(api('status/'+jid))
+    result=public_status(api('status/'+jid))
+    if result['status']=='FAILED': result['message']+=' Request ID: '+jid
+    return result
 
 def cancel(jid):
     if not ID.fullmatch(jid): raise CloudError('Invalid job ID.')
@@ -122,3 +158,4 @@ def download(jid):
         if not 16<=len(raw)<=MAX_VIDEO or raw[4:8]!=b'ftyp': raise ValueError()
         return raw
     except (ValueError,KeyError,TypeError): raise CloudError('The worker did not return a valid MP4.') from None
+
