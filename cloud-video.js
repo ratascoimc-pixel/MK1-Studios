@@ -1,0 +1,49 @@
+'use strict';
+(()=>{
+const $=id=>document.getElementById(id), csrf=$('gpuCsrf').value;
+const key='mk1-cloud-video-job-v1';
+let config={ready:false},image=null,imageURL='',videoURL='',job='',timer=0,busy=false,checking=false,active=false;
+try{job=localStorage.getItem(key)||'';}catch{}
+const status=s=>$('gpuStatus').textContent=s;
+const save=id=>{job=id;try{localStorage.setItem(key,id)}catch{}};
+const lock=()=>{$('gpuGo').disabled=!config.ready||!image||busy||active;$('gpuRefresh').hidden=!job;$('gpuCancel').hidden=!job||!active;};
+async function request(path,options={}){const res=await fetch('/cloud-video/'+path,options);if(!res.ok)throw Error(await res.text());return res;}
+function post(path,data){return request(path,{method:'POST',headers:{'Content-Type':'application/json','X-Studio-CSRF':csrf},body:JSON.stringify(data)});}
+function preview(blob){if(blob.size>3*1024*1024||!['image/jpeg','image/png','image/webp'].includes(blob.type))throw Error('Choose a supported image under 3 MB.');image=blob;if(imageURL)URL.revokeObjectURL(imageURL);imageURL=URL.createObjectURL(blob);$('gpuPreview').src=imageURL;$('gpuPreview').hidden=false;$('gpuPlayer').hidden=true;$('gpuEmpty').hidden=true;lock();}
+const prompt='Single continuous photorealistic locked-camera shot. A person inside a tablet display naturally blinks and looks toward the tabletop. Their left arm reaches through the screen, fully connected to their shoulder, grips an open metallic emblem lying flat on the wood and stands it upright. Their right hand flicks the side of the emblem, spinning it rapidly around its vertical axis. The tabletop and room are visible through the open spaces. Both hands return into the tablet. Preserve identity, outfit, hand anatomy, the exact emblem outline, perspective and lighting. Natural continuous movement, convincing contact, no floating limbs, morphing, dissolves or cuts.';
+$('gpuPreset').onclick=()=>{$('gpuPrompt').value=prompt;status('Example prompt loaded. Upload your own starting frame.');};
+$('gpuImage').onchange=()=>{try{const f=$('gpuImage').files[0];if(f)preview(f);}catch(e){status(e.message);}};
+function b64(blob){return new Promise((ok,bad)=>{const r=new FileReader();r.onerror=bad;r.onload=()=>ok(String(r.result).split(',')[1]);r.readAsDataURL(blob);});}
+const terminal=new Set(['COMPLETED','FAILED','CANCELLED','TIMED_OUT']);
+function schedule(){clearTimeout(timer);if(active)timer=setTimeout(check,12000);}
+async function check(){
+ if(!job||checking)return;checking=true;clearTimeout(timer);
+ try{const d=await(await request('status/'+encodeURIComponent(job))).json();
+ active=!terminal.has(d.status);status({IN_QUEUE:'Queued — waiting for GPU.',IN_PROGRESS:'Generating original video frames…',COMPLETED:'Retrieving completed video…',FAILED:'Generation failed. '+d.message,CANCELLED:'Job cancelled.',TIMED_OUT:'The execution time limit was reached.'}[d.status]||'Waiting for status.');
+ if(d.status==='COMPLETED'){
+ const result=await(await request('download/'+encodeURIComponent(job))).blob();
+ if(videoURL)URL.revokeObjectURL(videoURL);videoURL=URL.createObjectURL(result);
+ $('gpuPlayer').src=videoURL;$('gpuPlayer').hidden=false;$('gpuPreview').hidden=true;$('gpuEmpty').hidden=true;
+ $('gpuDownload').href=videoURL;$('gpuDownload').download='MK1-AI-video.mp4';$('gpuDownload').hidden=false;
+ const cost=(d.execution_ms/3600000*config.hourly).toFixed(3);
+ status('Video ready. Download now. Execution-only estimate: $'+cost+' (other charges excluded).');
+ }
+ }catch(e){status('Status unavailable: '+e.message+' Check again or review the GPU dashboard.');}
+ finally{checking=false;lock();schedule();}
+}
+$('gpuForm').onsubmit=async e=>{e.preventDefault();if(busy||active||!image||!config.ready)return;
+ if(!$('gpuRights').checked||!$('gpuApprove').checked){status('Confirm image rights and compute charges.');return;}
+ if(!confirm('Start one paid GPU render? Startup and execution may incur charges even if the result is unsuccessful.'))return;
+ busy=true;lock();status('Submitting one GPU job…');
+ try{const d=await(await post('submit',{image:await b64(image),prompt:$('gpuPrompt').value,seconds:Number($('gpuSeconds').value),hourly:config.hourly,authorized:true,approved:true})).json();save(d.id);active=true;$('gpuApprove').checked=false;$('gpuDownload').hidden=true;status('Job queued.');await check();}
+ catch(e){status('Submission not confirmed: '+e.message+' Do not resubmit until you have checked the GPU dashboard.');active=true;$('gpuApprove').checked=false;}
+ finally{busy=false;lock();}
+};
+$('gpuRefresh').onclick=check;
+$('gpuCancel').onclick=async()=>{if(!job||!confirm('Request cancellation? Compute already used may still be billed.'))return;
+ try{await post('cancel/'+encodeURIComponent(job),{});await check();}catch(e){status(e.message);}};
+(async()=>{try{config=await(await request('config')).json();$('gpuReady').textContent=config.ready?'Configured — live worker not yet verified':'Not connected';$('gpuReady').className=config.ready?'ready':'missing';$('gpuInfo').textContent=config.ready?'Server-held connection. Billing begins only when a worker starts.':'Set the GPU endpoint ID, API key and hourly rate in the server environment.';
+ if(config.ready)$('gpuCost').textContent='$'+(config.hourly*config.timeout_minutes/60).toFixed(2)+' at '+config.timeout_minutes+' min';
+ if(job){active=true;await check();}
+ }catch(e){$('gpuReady').textContent='Configuration unavailable';status(e.message);}finally{lock();}})();
+})();

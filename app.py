@@ -5,6 +5,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 from wsgiref.simple_server import make_server
 import popup
+import cloud_video
 
 ROOT = Path(__file__).resolve().parent
 PASSWORD = os.environ.get('STUDIO_ADMIN_PASSWORD', '')
@@ -70,7 +71,7 @@ def login_page(csrf,message=''):
 
 def dashboard(session):
     opts=''.join(f'<option>{p}</option>' for p in PRODUCTS)
-    return page(f'''<nav class="studio-nav" aria-label="Studio workspaces"><a href="/" aria-current="page">Narration</a><a href="/pop-out">POP-OUT STUDIO</a></nav><div class="intro"><div><div class="eyebrow">NARRATION WORKSPACE</div><h1>Give your tutorials a voice.</h1><p>Meredith · Sage · Master Key One</p></div><form method="post" action="/logout"><input type="hidden" name="csrf" value="{session}"><button class="secondary">Sign out</button></form></div><div class="status"><strong>OpenAI API key</strong><span class="{'ready' if KEY else 'missing'}">{'Configured — not yet verified' if KEY else 'Not configured'}</span><small>Stored on the server. Never shown in the browser.</small></div><section class="panel"><form id="generate" method="post" action="/generate"><input type="hidden" name="csrf" value="{session}"><div class="two"><div><label for="product">Application</label><select name="product" id="product">{opts}</select></div><div><label for="engine">Narration engine</label><select id="engine" name="engine"><option value="realtime">Sage · Realtime (recommended)</option><option value="legacy">Sage · Speech API (temporary)</option></select></div></div><p class="fine">Realtime is the successor to the Speech API. The temporary engine is scheduled to retire January 6, 2027.</p><div class="labelrow"><label for="script">Narration script</label><button class="secondary" type="button" id="preset">Load LEADZ tutorial</button></div><textarea id="script" name="script" maxlength="{MAX_CHARS}" required rows="15">{html.escape(PRESET)}</textarea><div class="labelrow"><small id="count" aria-live="polite"></small><small>AI-generated narration</small></div><label for="tone">Delivery direction</label><textarea id="tone" name="tone" maxlength="300" rows="2">Friendly, personable, as if sitting beside the customer and guiding them through each step.</textarea><p class="fine">Each generation uses your OpenAI API balance. Review the audio before publishing and disclose that the voice is AI-generated.</p><button id="go" {'disabled' if not KEY else ''}>Generate narration</button><div id="result" role="status" aria-live="polite"></div><audio id="player" controls hidden></audio><a id="download" class="download" hidden>Download MP3</a></form></section><script src="/studio.js" defer></script>''')
+    return page(f'''<nav class="studio-nav" aria-label="Studio workspaces"><a href="/" aria-current="page">Narration</a><a href="/pop-out">POP-OUT STUDIO</a><a href="/cloud-video">AI VIDEO</a></nav><div class="intro"><div><div class="eyebrow">NARRATION WORKSPACE</div><h1>Give your tutorials a voice.</h1><p>Meredith · Sage · Master Key One</p></div><form method="post" action="/logout"><input type="hidden" name="csrf" value="{session}"><button class="secondary">Sign out</button></form></div><div class="status"><strong>OpenAI API key</strong><span class="{'ready' if KEY else 'missing'}">{'Configured — not yet verified' if KEY else 'Not configured'}</span><small>Stored on the server. Never shown in the browser.</small></div><section class="panel"><form id="generate" method="post" action="/generate"><input type="hidden" name="csrf" value="{session}"><div class="two"><div><label for="product">Application</label><select name="product" id="product">{opts}</select></div><div><label for="engine">Narration engine</label><select id="engine" name="engine"><option value="realtime">Sage · Realtime (recommended)</option><option value="legacy">Sage · Speech API (temporary)</option></select></div></div><p class="fine">Realtime is the successor to the Speech API. The temporary engine is scheduled to retire January 6, 2027.</p><div class="labelrow"><label for="script">Narration script</label><button class="secondary" type="button" id="preset">Load LEADZ tutorial</button></div><textarea id="script" name="script" maxlength="{MAX_CHARS}" required rows="15">{html.escape(PRESET)}</textarea><div class="labelrow"><small id="count" aria-live="polite"></small><small>AI-generated narration</small></div><label for="tone">Delivery direction</label><textarea id="tone" name="tone" maxlength="300" rows="2">Friendly, personable, as if sitting beside the customer and guiding them through each step.</textarea><p class="fine">Each generation uses your OpenAI API balance. Review the audio before publishing and disclose that the voice is AI-generated.</p><button id="go" {'disabled' if not KEY else ''}>Generate narration</button><div id="result" role="status" aria-live="polite"></div><audio id="player" controls hidden></audio><a id="download" class="download" hidden>Download MP3</a></form></section><script src="/studio.js" defer></script>''')
 
 def legacy_speech(script, tone):
     payload={'model':'gpt-4o-mini-tts','voice':'sage','input':script,'instructions':STYLE+' '+tone,'response_format':'mp3'}
@@ -120,7 +121,7 @@ def realtime_speech(script,tone):
 
 def app(env,start):
     path=env.get('PATH_INFO','/'); method=env.get('REQUEST_METHOD','GET')
-    if method=='GET' and path in ('/style.css','/studio.js','/popup.js','/popup.css'):
+    if method=='GET' and path in ('/style.css','/studio.js','/popup.js','/popup.css','/cloud-video.js','/cloud-video.css'):
         return response(start,'200 OK',(ROOT/path[1:]).read_bytes(),'text/css; charset=utf-8' if path.endswith('.css') else 'application/javascript; charset=utf-8')
     if method=='GET' and path in ('/mk1-studioz.ico','/mk1-studioz-192.png','/mk1-studioz-512.png','/mk1-studioz.webmanifest'):
         mime='image/x-icon' if path.endswith('.ico') else ('application/manifest+json' if path.endswith('.webmanifest') else 'image/png')
@@ -144,6 +145,27 @@ def app(env,start):
             FAILURES.clear()
         return response(start,'303 See Other','',extra=[('Location','/'),('Set-Cookie',cookie('studio_session',token('session'))),('Set-Cookie',cookie('studio_login','',0))])
     if not signed_in: return response(start,'401 Unauthorized','Sign in to the private studio.','text/plain')
+    if method=='GET' and path=='/cloud-video':
+        content=(ROOT/'cloud-video.html').read_text(encoding='utf-8').replace('__CSRF__',html.escape(session))
+        return response(start,'200 OK',page(content))
+    if path.startswith('/cloud-video/') and method in ('GET','POST'):
+        try:
+            if method=='GET' and path=='/cloud-video/config':
+                return response(start,'200 OK',json.dumps(cloud_video.public_config()),'application/json')
+            if method=='POST':
+                if not hmac.compare_digest(env.get('HTTP_X_STUDIO_CSRF',''),session):
+                    return response(start,'403 Forbidden','Reload the page.','text/plain')
+                if path=='/cloud-video/submit':
+                    return response(start,'202 Accepted',json.dumps(cloud_video.submit(cloud_video.read_json(env))),'application/json')
+                if path.startswith('/cloud-video/cancel/'):
+                    return response(start,'200 OK',json.dumps(cloud_video.cancel(path.rsplit('/',1)[-1])),'application/json')
+            if method=='GET' and path.startswith('/cloud-video/status/'):
+                return response(start,'200 OK',json.dumps(cloud_video.status(path.rsplit('/',1)[-1])),'application/json')
+            if method=='GET' and path.startswith('/cloud-video/download/'):
+                return response(start,'200 OK',cloud_video.download(path.rsplit('/',1)[-1]),'video/mp4',[('Content-Disposition','attachment; filename="MK1-AI-video.mp4"')])
+            return response(start,'404 Not Found','Route not found.','text/plain')
+        except cloud_video.CloudError as e:
+            return response(start,'400 Bad Request',str(e),'text/plain')
     if method=='GET' and path=='/pop-out':
         content=(ROOT/'popup.html').read_text(encoding='utf-8').replace('__CSRF__',html.escape(session)).replace('__AI_READY__','true' if popup.configured() else 'false')
         return response(start,'200 OK',page(content))

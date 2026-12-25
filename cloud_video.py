@@ -1,0 +1,124 @@
+"""Private owner-only GPU queue client. No auto-submission or provider retries."""
+import base64, io, json, os, re, threading, time, urllib.error, urllib.request
+from PIL import Image, ImageOps
+
+MAX_IMAGE = 3 * 1024 * 1024
+MAX_REQUEST = 5 * 1024 * 1024
+MAX_RESPONSE = 10 * 1024 * 1024
+MAX_VIDEO = 6 * 1024 * 1024
+TIMEOUT_MS = 900000
+ID = re.compile(r'^[A-Za-z0-9_-]{1,128}$')
+TERMINAL = {'COMPLETED','FAILED','CANCELLED','TIMED_OUT'}
+GATE = threading.Lock()
+ACTIVE = None
+SUBMISSIONS = []
+
+class CloudError(Exception): pass
+
+def config():
+    endpoint = os.getenv('MK1_GPU_ENDPOINT_ID','').strip()
+    key = os.getenv('MK1_GPU_API_KEY','').strip()
+    try: hourly = float(os.getenv('MK1_GPU_HOURLY_USD',''))
+    except ValueError: hourly = 0
+    return {'endpoint': endpoint, 'key':key, 'hourly': hourly if 0 < hourly < 100 else 0,
+            'ready': bool(ID.fullmatch(endpoint) and key and 0 < hourly < 100)}
+
+def public_config():
+    c=config()
+    return {'ready':c['ready'],'hourly':c['hourly'], 'timeout_minutes':TIMEOUT_MS//60000}
+
+def read_json(env):
+    try: n=int(env.get('CONTENT_LENGTH','0'))
+    except ValueError: raise CloudError('Invalid request size.')
+    if n < 1 or n > MAX_REQUEST or env.get('CONTENT_TYPE','').split(';')[0]!='application/json':
+        raise CloudError('Invalid or oversized JSON request.')
+    try: d=json.loads(env['wsgi.input'].read(n))
+    except (ValueError,UnicodeError): raise CloudError('Invalid JSON.')
+    if not isinstance(d,dict): raise CloudError('Invalid request.')
+    return d
+
+def validate(d):
+    prompt=d.get('prompt')
+    if not isinstance(prompt,str) or not 10<=len(prompt.strip())<=1800: raise CloudError('Describe the motion in 10–1800 characters.')
+    seconds=d.get('seconds')
+    if type(seconds) is not int or seconds not in (3,5): raise CloudError('Choose 3 or 5 seconds.')
+    if d.get('authorized') is not True or d.get('approved') is not True: raise CloudError('Confirm image rights and compute charges.')
+    c=config()
+    if not c['ready']: raise CloudError('GPU endpoint, API key and hourly rate must be configured first.')
+    if d.get('hourly') != c['hourly']: raise CloudError('Compute rate changed. Reload the page and review it.')
+    raw=d.get('image')
+    if not isinstance(raw,str) or len(raw)>MAX_IMAGE*4//3+8: raise CloudError('Choose an image under 3 MB.')
+    try:
+        b=base64.b64decode(raw,validate=True)
+        if not b or len(b)>MAX_IMAGE: raise ValueError()
+        with Image.open(io.BytesIO(b)) as im:
+            if im.format not in ('JPEG','PNG','WEBP') or im.width*im.height>16000000 or min(im.size)<128: raise ValueError()
+            im=ImageOps.exif_transpose(im).convert('RGB')
+            im.thumbnail((1600,1600))
+            buf=io.BytesIO(); im.save(buf,format='JPEG',quality=90)
+    except Exception: raise CloudError('Invalid image. Choose a JPEG, PNG or WebP, at least 128 pixels per side.') from None
+    return {'prompt':prompt.strip(),'seconds':seconds,'image_b64':base64.b64encode(buf.getvalue()).decode('ascii')}
+
+def api(path, method='GET', payload=None):
+    c=config()
+    if not c['ready']: raise CloudError('GPU endpoint is not configured.')
+    # Only this server-controlled host is reachable using the secret. Never accept a URL from a browser.
+    req=urllib.request.Request('https://api.runpod.ai/v2/'+c['endpoint']+'/'+path,
+        data=json.dumps(payload).encode() if payload is not None else None,
+        headers={'Authorization':'Bearer '+c['key'],'Content-Type':'application/json'},method=method)
+    try:
+        with urllib.request.urlopen(req,timeout=25) as r:
+            raw=r.read(MAX_RESPONSE+1)
+        if len(raw)>MAX_RESPONSE: raise CloudError('GPU result exceeded size limit.')
+        d=json.loads(raw)
+        if not isinstance(d,dict): raise ValueError()
+        return d
+    except urllib.error.HTTPError as e:
+        raise CloudError('GPU service returned HTTP '+str(e.code)+'. Check the endpoint and job status.') from None
+    except (OSError,ValueError): raise CloudError('GPU connection interrupted. Check the provider dashboard before submitting again.') from None
+
+def public_status(d):
+    status=d.get('status','UNKNOWN')
+    if status not in TERMINAL|{'IN_QUEUE','IN_PROGRESS'}: status='UNKNOWN'
+    o=d.get('output')
+    if status=='COMPLETED' and (not isinstance(o,dict) or not isinstance(o.get('video_b64'),str) or o.get('error')):
+        status='FAILED'
+    return {'status':status,'execution_ms':max(0,d.get('executionTime',0)) if type(d.get('executionTime')) in (int,float) else 0,
+            'message':'The worker did not return a playable video. Check its logs.' if status=='FAILED' else ''}
+
+def submit(d):
+    global ACTIVE
+    inp=validate(d)
+    with GATE:
+        now=time.time(); SUBMISSIONS[:]=[t for t in SUBMISSIONS if now-t<3600]
+        if len(SUBMISSIONS)>=3: raise CloudError('Three-job hourly limit reached.')
+        if ACTIVE:
+            if ACTIVE=='uncertain': raise CloudError('Previous submission was uncertain. Review the GPU dashboard and restart the studio only after verifying it.')
+            s=public_status(api('status/'+ACTIVE))
+            if s['status'] not in TERMINAL: raise CloudError('A render is already active. Finish or cancel it first.')
+            ACTIVE=None
+        SUBMISSIONS.append(now)
+        ACTIVE='uncertain'
+        r=api('run','POST',{'input':inp,'policy':{'executionTimeout':TIMEOUT_MS,'ttl':3600000}})
+        jid=r.get('id','')
+        if not isinstance(jid,str) or not ID.fullmatch(jid): raise CloudError('No valid job ID returned. Check the GPU dashboard before retrying.')
+        ACTIVE=jid
+        return {'id':jid,**public_status(r)}
+
+def status(jid):
+    if not ID.fullmatch(jid): raise CloudError('Invalid job ID.')
+    return public_status(api('status/'+jid))
+
+def cancel(jid):
+    if not ID.fullmatch(jid): raise CloudError('Invalid job ID.')
+    return public_status(api('cancel/'+jid,'POST',{}))
+
+def download(jid):
+    if not ID.fullmatch(jid): raise CloudError('Invalid job ID.')
+    r=api('status/'+jid)
+    if public_status(r)['status']!='COMPLETED': raise CloudError('Video not ready or result expired.')
+    try:
+        raw=base64.b64decode(r['output']['video_b64'],validate=True)
+        if not 16<=len(raw)<=MAX_VIDEO or raw[4:8]!=b'ftyp': raise ValueError()
+        return raw
+    except (ValueError,KeyError,TypeError): raise CloudError('The worker did not return a valid MP4.') from None

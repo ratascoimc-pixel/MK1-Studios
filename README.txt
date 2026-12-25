@@ -37,3 +37,16 @@ result and import it to capture a thumbnail. AI task tracking is in-memory;
 keep the session open. Generated files are not retained by the studio.
 The AI route is optional; the rest of the studio works without a new API key.
 No live AI generation has been tested without a provider key.
+
+AI VIDEO (cloud renderer)
+Open AI VIDEO after logging in. Upload your own JPEG/PNG/WebP starting
+frame (up to 3 MB), describe movement, choose 3 or 5 seconds, and approve
+one paid render. The example button fills only a motion prompt; personal
+images are not stored in the public repository. Preview or download results
+promptly (provider retains them for 30 minutes).
+
+Required server-side environment variables: MK1_GPU_ENDPOINT_ID,
+MK1_GPU_API_KEY, MK1_GPU_HOURLY_USD. Never commit the actual values.
+Use one max GPU worker, zero active workers, a 15-minute execution timeout,
+and monitor billing. The cost estimate does not include startup/storage.
+This is an owner-only pilot. Live GPU generation has not yet been tested.
