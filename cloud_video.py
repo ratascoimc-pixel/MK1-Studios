@@ -11,9 +11,15 @@ ID = re.compile(r'^[A-Za-z0-9_-]{1,128}$')
 TERMINAL = {'COMPLETED','FAILED','CANCELLED','TIMED_OUT'}
 GATE = threading.Lock()
 ACTIVE = None
+ACTIVE_SINCE = 0
 SUBMISSIONS = []
 
 class CloudError(Exception): pass
+
+class CloudHTTPError(CloudError):
+    def __init__(self, code):
+        self.code=code
+        super().__init__('GPU service returned HTTP '+str(code)+'. Check the endpoint and job status.')
 
 def config():
     endpoint = os.getenv('MK1_GPU_ENDPOINT_ID','').strip()
@@ -74,7 +80,7 @@ def api(path, method='GET', payload=None):
         if not isinstance(d,dict): raise ValueError()
         return d
     except urllib.error.HTTPError as e:
-        raise CloudError('GPU service returned HTTP '+str(e.code)+'. Check the endpoint and job status.') from None
+        raise CloudHTTPError(e.code) from None
     except (OSError,ValueError): raise CloudError('GPU connection interrupted. Check the provider dashboard before submitting again.') from None
 
 def _worker_error(d):
@@ -120,19 +126,38 @@ def public_status(d):
     return {'status':status,'execution_ms':max(0,d.get('executionTime',0)) if type(d.get('executionTime')) in (int,float) else 0,
             'message':_worker_error(d) if status=='FAILED' else ''}
 
+def _job_status(jid):
+    try:
+        return public_status(api('status/'+jid))
+    except CloudHTTPError as exc:
+        if exc.code!=404: raise
+        # A 404 can mean an expired job OR a bad endpoint. Only unlock when
+        # read-only endpoint health independently confirms no pending work.
+        try:
+            h=api('health')
+        except CloudError:
+            raise CloudError('Saved job and endpoint health are unavailable. Verify the configured Runpod endpoint and API key. No new render was sent.') from None
+        jobs=h.get('jobs')
+        if not isinstance(jobs,dict) or any(type(jobs.get(k)) is not int or jobs[k]<0 for k in ('inQueue','inProgress')):
+            raise CloudError('Runpod answered but queue health is unclear. Check its dashboard before retrying. No new render was sent.')
+        if jobs['inQueue'] or jobs['inProgress'] or (ACTIVE==jid and time.time()-ACTIVE_SINCE<60):
+            raise CloudError('The saved job is missing but Runpod may still have work running. Check its Requests tab before retrying. No new render was sent.')
+        return {'status':'FAILED','execution_ms':0,'message':'Previous job no longer exists or its results expired. Runpod endpoint is reachable and reports an empty queue. No new render was sent. Check the previous job in Runpod before starting another paid render.'}
+
 def submit(d):
-    global ACTIVE
+    global ACTIVE, ACTIVE_SINCE
     inp=validate(d)
     with GATE:
         now=time.time(); SUBMISSIONS[:]=[t for t in SUBMISSIONS if now-t<3600]
         if len(SUBMISSIONS)>=3: raise CloudError('Three-job hourly limit reached.')
         if ACTIVE:
             if ACTIVE=='uncertain': raise CloudError('Previous submission was uncertain. Review the GPU dashboard and restart the studio only after verifying it.')
-            s=public_status(api('status/'+ACTIVE))
+            s=_job_status(ACTIVE)
             if s['status'] not in TERMINAL: raise CloudError('A render is already active. Finish or cancel it first.')
             ACTIVE=None
         SUBMISSIONS.append(now)
         ACTIVE='uncertain'
+        ACTIVE_SINCE=now
         r=api('run','POST',{'input':inp,'policy':{'executionTimeout':TIMEOUT_MS,'ttl':3600000}})
         jid=r.get('id','')
         if not isinstance(jid,str) or not ID.fullmatch(jid): raise CloudError('No valid job ID returned. Check the GPU dashboard before retrying.')
@@ -141,7 +166,7 @@ def submit(d):
 
 def status(jid):
     if not ID.fullmatch(jid): raise CloudError('Invalid job ID.')
-    result=public_status(api('status/'+jid))
+    result=_job_status(jid)
     if result['status']=='FAILED': result['message']+=' Request ID: '+jid
     return result
 
@@ -158,4 +183,5 @@ def download(jid):
         if not 16<=len(raw)<=MAX_VIDEO or raw[4:8]!=b'ftyp': raise ValueError()
         return raw
     except (ValueError,KeyError,TypeError): raise CloudError('The worker did not return a valid MP4.') from None
+
 
