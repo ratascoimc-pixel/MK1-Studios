@@ -5,15 +5,16 @@ from pathlib import Path
 from urllib.parse import parse_qs
 from wsgiref.simple_server import make_server
 import cloud_video
+import production
 
 ROOT = Path(__file__).resolve().parent
 PASSWORD = os.environ.get('STUDIO_ADMIN_PASSWORD', '')
 KEY = os.environ.get('OPENAI_API_KEY', '').strip()
 COOKIE_SECRET = secrets.token_bytes(32)
 SECURE = bool(os.environ.get('RENDER')) or os.environ.get('STUDIO_HTTPS') == '1'
-PRODUCTS = ('LEADZ','WORKERZ','NOTZ','MEDZ','JOBZ','Other')
+PRODUCTS = ('Other','LEADZ','WORKERZ','NOTZ','MEDZ','JOBZ')
 STYLE = 'Speak as a warm, personable instructional presenter. Natural conversational American English, clear and unhurried. Pronounce LEADZ as leads, WORKERZ as workers, NOTZ as notes, MEDZ as meds, JOBZ as jobs. Do not announce directions or add words.'
-PRESET = (ROOT/'leadz-script.txt').read_text(encoding='utf-8').strip()
+
 GATE = threading.Lock()
 LOCK = threading.Lock()
 FAILURES = []
@@ -60,14 +61,14 @@ def response(start,status,body,typ='text/html; charset=utf-8',extra=()):
     start(status,headers+list(extra)); return [body]
 
 def page(content):
-    return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Master Key One | STUDIOZ</title><link rel="icon" href="/mk1-studioz.ico"><link rel="apple-touch-icon" href="/mk1-studioz-192.png"><link rel="manifest" href="/mk1-studioz.webmanifest"><link rel="stylesheet" href="/style.css"></head><body><main><header><div class="mark">MK<span>1</span></div><div><div class="brand">MASTER KEY ONE</div><div class="sub">Private Production Studio</div></div><div class="private">Owner only</div></header>'+content+'<footer>Internal production tool · AI-generated voice · v1.0</footer></main></body></html>'
+    return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Master Key One | STUDIOZ</title><link rel="icon" href="/mk1-studioz.ico"><link rel="apple-touch-icon" href="/mk1-studioz-192.png"><link rel="manifest" href="/mk1-studioz.webmanifest"><link rel="stylesheet" href="/style.css"><script src="/media-store.js" defer></script></head><body><main><header><div class="mark">MK<span>1</span></div><div><div class="brand">MASTER KEY ONE</div><div class="sub">Private Production Studio</div></div><div class="private">Owner only</div></header>'+content+'<footer>Internal production tool · AI-generated voice · v1.0</footer></main></body></html>'
 
 def login_page(csrf,message=''):
     return page('<section class="panel login"><h1>Studio sign in</h1><p>Use your private administrator password.</p><p class="notice">'+html.escape(message)+'</p><form method="post" action="/login"><input type="hidden" name="csrf" value="'+html.escape(csrf)+'"><label for="password">Administrator password</label><input id="password" name="password" type="password" autocomplete="current-password" required maxlength="256"><button>Sign in</button></form></section>')
 
 def dashboard(session):
     opts=''.join(f'<option>{p}</option>' for p in PRODUCTS)
-    return page(f'''<nav class="studio-nav" aria-label="Studio workspaces"><a href="/" aria-current="page">Narration</a><a href="/cloud-video">AI VIDEO</a></nav><div class="intro"><div><div class="eyebrow">NARRATION WORKSPACE</div><h1>Give your tutorials a voice.</h1><p>Meredith · Sage · Master Key One</p></div><form method="post" action="/logout"><input type="hidden" name="csrf" value="{session}"><button class="secondary">Sign out</button></form></div><div class="status"><strong>OpenAI API key</strong><span class="{'ready' if KEY else 'missing'}">{'Configured — not yet verified' if KEY else 'Not configured'}</span><small>Stored on the server. Never shown in the browser.</small></div><section class="panel"><form id="generate" method="post" action="/generate"><input type="hidden" name="csrf" value="{session}"><div class="two"><div><label for="product">Application</label><select name="product" id="product">{opts}</select></div><div><label for="engine">Narration engine</label><select id="engine" name="engine"><option value="realtime">Sage · Realtime (recommended)</option><option value="legacy">Sage · Speech API (temporary)</option></select></div></div><p class="fine">Realtime is the successor to the Speech API. The temporary engine is scheduled to retire January 6, 2027.</p><div class="labelrow"><label for="script">Narration script</label><button class="secondary" type="button" id="preset">Load LEADZ tutorial</button></div><textarea id="script" name="script" maxlength="{MAX_CHARS}" required rows="15">{html.escape(PRESET)}</textarea><div class="labelrow"><small id="count" aria-live="polite"></small><small>AI-generated narration</small></div><label for="tone">Delivery direction</label><textarea id="tone" name="tone" maxlength="300" rows="2">Friendly, personable, as if sitting beside the customer and guiding them through each step.</textarea><p class="fine">Each generation uses your OpenAI API balance. Review the audio before publishing and disclose that the voice is AI-generated.</p><button id="go" {'disabled' if not KEY else ''}>Generate narration</button><div id="result" role="status" aria-live="polite"></div><audio id="player" controls hidden></audio><a id="download" class="download" hidden>Download MP3</a></form></section><script src="/studio.js" defer></script>''')
+    return page(f'''<nav class="studio-nav" aria-label="Studio workspaces"><a href="/" aria-current="page">Narration</a><a href="/cloud-video">AI VIDEO</a><a href="/editor">Video + narration</a><a href="/library">Saved media</a></nav><div class="intro"><div><div class="eyebrow">NARRATION WORKSPACE</div><h1>Create narration.</h1><p>Meredith · Sage · Master Key One</p></div><form method="post" action="/logout"><input type="hidden" name="csrf" value="{session}"><button class="secondary">Sign out</button></form></div><div class="status"><strong>OpenAI API key</strong><span class="{'ready' if KEY else 'missing'}">{'Configured — not yet verified' if KEY else 'Not configured'}</span><small>Stored on the server. Never shown in the browser.</small></div><section class="panel"><form id="generate" method="post" action="/generate"><input type="hidden" name="csrf" value="{session}"><div class="two"><div><label for="product">Application</label><select name="product" id="product">{opts}</select></div><div><label for="engine">Narration engine</label><select id="engine" name="engine"><option value="realtime">Sage · Realtime (recommended)</option><option value="legacy">Sage · Speech API (temporary)</option></select></div></div><p class="fine">Realtime is the successor to the Speech API. The temporary engine is scheduled to retire January 6, 2027.</p><div class="labelrow"><label for="script">Narration script</label><button class="secondary" type="button" id="clearScript">Clear</button></div><textarea id="script" name="script" maxlength="{MAX_CHARS}" required rows="15"></textarea><label for="scriptFile">Import a narration script (.txt)</label><input type="file" id="scriptFile" accept=".txt,text/plain"><div class="labelrow"><small id="count" aria-live="polite"></small><small>AI-generated narration</small></div><label for="tone">Delivery direction</label><textarea id="tone" name="tone" maxlength="300" rows="2">Friendly, personable, as if sitting beside the customer and guiding them through each step.</textarea><p class="fine">Each generation uses your OpenAI API balance. Review the audio before publishing and disclose that the voice is AI-generated.</p><button id="go" {'disabled' if not KEY else ''}>Generate narration</button><div id="result" role="status" aria-live="polite"></div><audio id="player" controls hidden></audio><a id="download" class="download" hidden>Download MP3</a><button type="button" class="secondary" id="saveAudio" hidden>Save to STUDIOZ</button><button type="button" class="secondary" id="editAudio" hidden>Send to video editor</button></form></section><script src="/studio.js" defer></script>''')
 
 def legacy_speech(script, tone):
     payload={'model':'gpt-4o-mini-tts','voice':'sage','input':script,'instructions':STYLE+' '+tone,'response_format':'mp3'}
@@ -117,7 +118,7 @@ def realtime_speech(script,tone):
 
 def app(env,start):
     path=env.get('PATH_INFO','/'); method=env.get('REQUEST_METHOD','GET')
-    if method=='GET' and path in ('/style.css','/studio.js','/cloud-video.js','/cloud-video.css'):
+    if method=='GET' and path in ('/style.css','/studio.js','/cloud-video.js','/cloud-video.css','/production.js','/media-store.js','/editor.js','/library.js'):
         return response(start,'200 OK',(ROOT/path[1:]).read_bytes(),'text/css; charset=utf-8' if path.endswith('.css') else 'application/javascript; charset=utf-8')
     if method=='GET' and path in ('/mk1-studioz.ico','/mk1-studioz-192.png','/mk1-studioz-512.png','/mk1-studioz.webmanifest'):
         mime='image/x-icon' if path.endswith('.ico') else ('application/manifest+json' if path.endswith('.webmanifest') else 'image/png')
@@ -141,6 +142,30 @@ def app(env,start):
             FAILURES.clear()
         return response(start,'303 See Other','',extra=[('Location','/'),('Set-Cookie',cookie('studio_session',token('session'))),('Set-Cookie',cookie('studio_login','',0))])
     if not signed_in: return response(start,'401 Unauthorized','Sign in to the private studio.','text/plain')
+    if method=='GET' and path in ('/editor','/library'):
+        content=(ROOT/(path[1:]+'.html')).read_text(encoding='utf-8').replace('__CSRF__',html.escape(session))
+        return response(start,'200 OK',page(content))
+    if method=='POST' and path in ('/production/transcribe','/production/prompt','/production/assemble'):
+        if not hmac.compare_digest(env.get('HTTP_X_STUDIO_CSRF',''),session):
+            return response(start,'403 Forbidden','Reload the page.','text/plain')
+        if path!='/production/assemble' and not KEY:
+            return response(start,'503 Service Unavailable','OpenAI API key not configured.','text/plain')
+        if not GATE.acquire(blocking=False):
+            return response(start,'429 Too Many Requests','Another production request is running.','text/plain')
+        try:
+            data=production.read(env,50*1024*1024 if path.endswith('assemble') else 12*1024*1024)
+            if path.endswith('assemble'):
+                return response(start,'200 OK',production.assemble(data),'video/mp4')
+            if path.endswith('transcribe'):
+                result=production.transcribe(KEY,data)
+            else:
+                result=production.prompt(KEY,data)
+            return response(start,'200 OK',json.dumps({'text':result}),'application/json')
+        except production.ProductionError as e:
+            return response(start,'400 Bad Request',str(e),'text/plain')
+        except Exception:
+            return response(start,'502 Bad Gateway','Production request failed. No automatic retry.','text/plain')
+        finally: GATE.release()
     if method=='GET' and path=='/cloud-video':
         content=(ROOT/'cloud-video.html').read_text(encoding='utf-8').replace('__CSRF__',html.escape(session))
         return response(start,'200 OK',page(content))
@@ -195,4 +220,5 @@ def app(env,start):
 if __name__=='__main__':
     with make_server('127.0.0.1',int(os.environ.get('PORT','8765')),app) as server:
         print('Studio listening at http://127.0.0.1:'+str(server.server_port)); server.serve_forever()
+
 

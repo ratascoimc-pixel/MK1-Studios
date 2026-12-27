@@ -30,7 +30,7 @@ class StudioTests(unittest.TestCase):
     def test_wrong_password(self):
         self.request(); self.assertTrue(self.request('/login','POST',{'csrf':self.cookies['studio_login'],'password':'wrong'})['status'].startswith('401'))
     def test_dashboard(self):
-        self.login(); r=self.request(); self.assertIn(b'Load LEADZ tutorial',r['body']); self.assertIn(b'unsubscribe',r['body']); self.assertNotIn(app.KEY.encode(),r['body'])
+        self.login(); r=self.request(); self.assertIn(b'rows="15"></textarea>',r['body']); self.assertNotIn(b'Load LEADZ tutorial',r['body']); self.assertNotIn(app.KEY.encode(),r['body'])
     def test_generate_csrf(self):
         self.login(); self.assertTrue(self.generate(csrf='wrong')['status'].startswith('403'))
     def test_invalid_parameters(self):
@@ -65,3 +65,4 @@ class StudioTests(unittest.TestCase):
         with patch.object(websocket,'create_connection',return_value=ws):
             audio=app.realtime_speech('A test.','Warm'); self.assertTrue(audio.startswith(b'ID3') or audio.startswith(b'\xff')); self.assertEqual(json.loads(ws.send.call_args_list[0].args[0])['session']['audio']['output']['voice'],'sage'); ws.close.assert_called_once()
 if __name__=='__main__': unittest.main()
+
