@@ -21,26 +21,15 @@ Python 3.11+; install requirements, set environment variables privately, run pyt
 
 Tests: python -m unittest -v test_studio.py. Mocked provider tests are not live synthesis tests.
 
-POP-OUT STUDIO
-After sign-in, choose POP-OUT STUDIO. The local motion-effects mode renders
-MP4s using Pillow and FFmpeg, with no AI charges. Use transparent PNGs for a
-cutout effect. It does not synthesize independent bodily movement.
-Upload a photo, choose your format/effect/duration, enter your branding,
-generate, download, and pause the video to export a clean PNG thumbnail.
-Brand fields are saved in your browser only.
-Optional AI cinematic motion: set RUNWAYML_API_SECRET in the existing Render
-Environment (never in source). This enables Runway Seedance 2.5 Flash
-image-to-video jobs. Review the provider's credit pricing and permissions.
-The provider generates motion from the uploaded image and prompt; brand
-overlays are only applied automatically in local mode. Download the provider
-result and import it to capture a thumbnail. AI task tracking is in-memory;
-keep the session open. Generated files are not retained by the studio.
-The AI route is optional; the rest of the studio works without a new API key.
-No live AI generation has been tested without a provider key.
+VIDEO WORKSPACE
+The previous photo-effects renderer is retired. Old /pop-out bookmarks
+redirect to AI VIDEO after sign-in; old render routes return HTTP 410.
+Narration remains unchanged. Check GPU connection is read-only; a successful
+health response does not verify the worker build or the model's video quality.
 
 AI VIDEO (cloud renderer)
 Open AI VIDEO after logging in. Upload your own JPEG/PNG/WebP starting
-frame (up to 3 MB), describe movement, choose 3 or 5 seconds, and approve
+frame (up to 3 MB) containing the complete scene, describe movement, choose 3 or 5 seconds, and approve
 one paid render. The example button fills only a motion prompt; personal
 images are not stored in the public repository. Preview or download results
 promptly (provider retains them for 30 minutes).
@@ -50,3 +39,4 @@ MK1_GPU_API_KEY, MK1_GPU_HOURLY_USD. Never commit the actual values.
 Use one max GPU worker, zero active workers, a 15-minute execution timeout,
 and monitor billing. The cost estimate does not include startup/storage.
 This is an owner-only pilot. Live GPU generation has not yet been tested.
+

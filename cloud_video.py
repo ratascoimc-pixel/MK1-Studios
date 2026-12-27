@@ -33,6 +33,14 @@ def public_config():
     c=config()
     return {'ready':c['ready'],'hourly':c['hourly'], 'timeout_minutes':TIMEOUT_MS//60000}
 
+def connection_health():
+    # Runpod's GET health route is read-only: it never submits an inference job.
+    h=api('health')
+    jobs=h.get('jobs')
+    if not isinstance(jobs,dict) or any(type(jobs.get(k)) is not int or jobs[k]<0 for k in ('inQueue','inProgress')):
+        raise CloudError('GPU endpoint responded but queue health could not be verified.')
+    return {'reachable':True,'queued':jobs['inQueue'],'running':jobs['inProgress']}
+
 def read_json(env):
     try: n=int(env.get('CONTENT_LENGTH','0'))
     except ValueError: raise CloudError('Invalid request size.')
@@ -183,5 +191,6 @@ def download(jid):
         if not 16<=len(raw)<=MAX_VIDEO or raw[4:8]!=b'ftyp': raise ValueError()
         return raw
     except (ValueError,KeyError,TypeError): raise CloudError('The worker did not return a valid MP4.') from None
+
 
 

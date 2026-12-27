@@ -1,22 +1,23 @@
 <link rel="stylesheet" href="/cloud-video.css">
-<nav class="studio-nav" aria-label="Studio workspaces"><a href="/">Narration</a><a href="/pop-out">POP-OUT STUDIO</a><a href="/cloud-video" aria-current="page">AI VIDEO</a></nav>
-<div class="intro"><div><h1>AI Video Studio</h1><p>Generate new human movement from a photograph.</p></div><form method="post" action="/logout"><input type="hidden" name="csrf" value="__CSRF__"><button class="secondary">Sign out</button></form></div>
+<nav class="studio-nav" aria-label="Studio workspaces"><a href="/">Narration</a><a href="/cloud-video" aria-current="page">AI VIDEO</a></nav>
+<div class="intro"><div><h1>AI Video Studio</h1><p>Generate new motion from a complete starting scene and an action prompt.</p></div><form method="post" action="/logout"><input type="hidden" name="csrf" value="__CSRF__"><button class="secondary">Sign out</button></form></div>
 <input id="gpuCsrf" type="hidden" value="__CSRF__">
-<div class="status"><strong>GPU renderer</strong><span id="gpuReady" class="missing">Checking configuration…</span><small id="gpuInfo"></small></div>
+<div class="status"><strong>GPU renderer</strong><span id="gpuReady" class="missing">Checking configuration…</span><small id="gpuInfo"></small><button class="secondary" id="gpuHealth" type="button">Check GPU connection (no render)</button><small id="gpuHealthResult" role="status" aria-live="polite"></small></div>
 <div class="gpu-layout">
 <section class="panel"><form id="gpuForm">
-<div class="labelrow"><label for="gpuImage">First frame / character scene</label><button class="secondary" type="button" id="gpuPreset">Load example prompt</button></div>
-<input id="gpuImage" type="file" accept="image/jpeg,image/png,image/webp"><small>JPEG, PNG or WebP, up to 3 MB.</small>
+<div class="labelrow"><label for="gpuImage">Starting scene image</label><button class="secondary" type="button" id="gpuPreset">Load example prompt</button></div>
+<input id="gpuImage" type="file" accept="image/jpeg,image/png,image/webp"><small>JPEG, PNG or WebP, up to 3 MB. Include the full scene (such as the tablet, person, table and phone) in this image. A headshot alone is not a reliable starting frame.</small>
 <label for="gpuPrompt">Describe the action</label><textarea id="gpuPrompt" rows="8" maxlength="1800" required placeholder="Describe the movement, how hands interact with objects, and the final pose."></textarea>
 <label for="gpuSeconds">Clip duration</label><select id="gpuSeconds"><option value="3">3 seconds — short test</option><option value="5" selected>5 seconds</option></select>
 <div class="gpu-cost"><strong>Estimated execution cost</strong><output id="gpuCost">Configure GPU hourly rate</output><p class="fine">Budget illustration based on the configured hourly rate and 15-minute execution timeout. Startup, idle and storage can add charges; this is not a guaranteed price or spending cap.</p></div>
 <label class="gpu-check"><input id="gpuRights" type="checkbox">I own the rights or have permission to animate this image.</label>
 <label class="gpu-check"><input id="gpuApprove" type="checkbox">I approve sending this image to the rented GPU and paying for computing time.</label>
-<button id="gpuGo" disabled>Generate video</button>
-<p class="fine">Wan2.2 image-to-video · 720p class · silent clip. Review faces, hands and logos before publishing. No automatic retries.</p>
+<button id="gpuGo" disabled>Generate AI video</button>
+<p class="fine">Wan2.2 image-to-video · 720p class · silent clip. No photo-motion fallback. Review movement, faces, hands and logos before publishing. No automatic retries.</p>
 </form></section>
 <section class="panel gpu-preview"><h2>Preview</h2><div class="gpu-screen"><img id="gpuPreview" alt="Video starting frame" hidden><video id="gpuPlayer" controls playsinline hidden></video><p id="gpuEmpty">Choose a starting image.</p></div>
 <h2>Render job</h2><p id="gpuStatus" role="status" aria-live="polite">No render submitted.</p><div class="gpu-actions"><button class="secondary" id="gpuRefresh" type="button" hidden>Check status</button><button class="secondary" id="gpuCancel" type="button" hidden>Cancel job</button><a class="download" id="gpuDownload" hidden>Download MP4</a></div>
 <p class="fine">Keep the page open for automatic retrieval, or return to this browser to check the saved job ID. Completed cloud results expire after 30 minutes; download promptly.</p>
 </section></div>
 <script src="/cloud-video.js" defer></script>
+

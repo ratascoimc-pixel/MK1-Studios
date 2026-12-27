@@ -1,39 +1,40 @@
-import base64, io, json, os, unittest
-from PIL import Image
+"""Regression checks for the retired legacy video routes."""
+import unittest
 from unittest.mock import patch
-from test_studio import StudioTests
-import app, popup
+import test_studio
+import app, cloud_video
 
-def example():
-    img=Image.new('RGB',(240,240),'#1b7d99'); b=io.BytesIO(); img.save(b,'PNG')
-    return {'image':'data:image/png;base64,'+base64.b64encode(b.getvalue()).decode(),'brand':'A1 Advertising & Designs','headline':'Break Out of the Ordinary','website':'A1AdvertisingDesigns.com','color':'#ff8b29','shape':'square','effect':'screen','duration':5,'direction':''}
+class RetiredPopupTests(unittest.TestCase):
+    def setUp(self):
+        self.owner = test_studio.StudioTests()
+        self.owner.setUp()
 
-class PopupTests(StudioTests):
-    def json_request(self,path,data):
-        raw=json.dumps(data).encode();env={'PATH_INFO':path,'REQUEST_METHOD':'POST','CONTENT_LENGTH':str(len(raw)),'CONTENT_TYPE':'application/json','HTTP_COOKIE':'; '.join(f'{k}={v}' for k,v in self.cookies.items()),'wsgi.input':io.BytesIO(raw)}
-        result={}
-        def start(status,headers):result.update(status=status,headers=headers)
-        result['body']=b''.join(app.app(env,start));return result
-    def test_pop_private(self):
-        self.assertTrue(self.request('/pop-out')['status'].startswith('401'));self.assertTrue(self.json_request('/pop-out/render',example())['status'].startswith('401'))
-    def test_pop_dashboard(self):
-        self.login();self.assertIn(b'POP-OUT STUDIO',self.request()['body']);self.assertIn(b'Save current frame as PNG',self.request('/pop-out')['body'])
-    def test_pop_csrf(self):
-        self.login();self.assertTrue(self.json_request('/pop-out/render',example())['status'].startswith('403'))
-    def test_pop_invalid(self):
-        self.login();d=example();d.update(csrf=self.cookies['studio_session'],duration=99);self.assertTrue(self.json_request('/pop-out/render',d)['status'].startswith('400'))
-    def test_pop_video(self):
-        self.login();d=example();d.update(csrf=self.cookies['studio_session'])
-        with patch.object(popup,'local_video',return_value=b'mockmp4'):
-            res=self.json_request('/pop-out/render',d);self.assertEqual(res['body'],b'mockmp4');self.assertIn(('Content-Type','video/mp4'),res['headers'])
-    def test_pop_provider_requires_consent(self):
-        self.login();d=example();d.update(csrf=self.cookies['studio_session'])
-        with patch.object(popup,'configured',return_value=True),patch.object(popup,'start_ai') as fn:
-            self.assertTrue(self.json_request('/pop-out/ai',d)['status'].startswith('400'));fn.assert_not_called()
-    def test_pop_provider_mock(self):
-        self.login();d=example();d.update(csrf=self.cookies['studio_session'],authorized=True,paid=True)
-        with patch.object(popup,'configured',return_value=True),patch.object(popup,'start_ai',return_value='test-task'):
-            self.assertTrue(self.json_request('/pop-out/ai',d)['status'].startswith('202'))
-        with patch.object(popup,'status_ai',return_value={'status':'SUCCEEDED','url':'https://example.com/test.mp4'}):
-            self.assertIn(b'SUCCEEDED',self.request('/pop-out/job/test-task')['body'])
-        self.assertTrue(self.request('/pop-out/job/other')['status'].startswith('404'))
+    def test_private_legacy_routes(self):
+        self.assertTrue(self.owner.request('/pop-out')['status'].startswith('401'))
+        self.assertTrue(self.owner.request('/pop-out/render','POST')['status'].startswith('401'))
+
+    def test_only_one_video_workspace(self):
+        self.owner.login()
+        for path in ('/', '/cloud-video'):
+            r=self.owner.request(path)
+            self.assertIn(b'AI VIDEO',r['body'])
+            self.assertNotIn(b'href="/pop-out"',r['body'])
+        self.assertIn(b'Check GPU connection (no render)',self.owner.request('/cloud-video')['body'])
+
+    def test_bookmarks_redirect_without_render(self):
+        self.owner.login()
+        with patch.object(cloud_video,'api') as api:
+            for path in ('/pop-out','/pop-out/'):
+                r=self.owner.request(path)
+                self.assertTrue(r['status'].startswith('303'))
+                self.assertIn(('Location','/cloud-video'),r['headers'])
+            api.assert_not_called()
+
+    def test_old_requests_fail_without_render(self):
+        self.owner.login()
+        with patch.object(cloud_video,'api') as api:
+            for path,method in (('/pop-out/render','POST'),('/pop-out/ai','POST'),('/pop-out/job/old','GET')):
+                self.assertTrue(self.owner.request(path,method)['status'].startswith('410'))
+            api.assert_not_called()
+
+if __name__=='__main__': unittest.main()

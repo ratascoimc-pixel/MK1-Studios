@@ -67,9 +67,22 @@ class CloudTests(unittest.TestCase):
             self.assertTrue(self.call('/cloud-video/submit','POST',self.data)['status'].startswith('400'));api.assert_not_called()
     def test_complete_without_video_is_failure(self):
         self.assertEqual(cloud_video.public_status({'status':'COMPLETED','output':{'error':'broken'}})['status'],'FAILED')
+    def test_health_is_private_and_read_only(self):
+        with patch.object(cloud_video,'api') as api:
+            self.assertTrue(self.call('/cloud-video/health')['status'].startswith('401'))
+            api.assert_not_called()
+        self.owner.login()
+        with patch.object(cloud_video,'api',return_value={'jobs':{'inQueue':2,'inProgress':1}}) as api:
+            r=self.call('/cloud-video/health')
+            self.assertEqual(json.loads(r['body']),{'reachable':True,'queued':2,'running':1})
+            api.assert_called_once_with('health')
+        with patch.object(cloud_video,'api',return_value={}) as api:
+            self.assertTrue(self.call('/cloud-video/health')['status'].startswith('400'))
+            api.assert_called_once_with('health')
     def test_bad_id_not_forwarded(self):
         with patch.object(cloud_video,'api') as api:
             with self.assertRaises(cloud_video.CloudError): cloud_video.download('../bad')
             api.assert_not_called()
 
 if __name__=='__main__':unittest.main()
+

@@ -10,7 +10,7 @@ const lock=()=>{$('gpuGo').disabled=!config.ready||!image||busy||active;$('gpuRe
 async function request(path,options={}){const res=await fetch('/cloud-video/'+path,options);if(!res.ok)throw Error(await res.text());return res;}
 function post(path,data){return request(path,{method:'POST',headers:{'Content-Type':'application/json','X-Studio-CSRF':csrf},body:JSON.stringify(data)});}
 function preview(blob){if(blob.size>3*1024*1024||!['image/jpeg','image/png','image/webp'].includes(blob.type))throw Error('Choose a supported image under 3 MB.');image=blob;if(imageURL)URL.revokeObjectURL(imageURL);imageURL=URL.createObjectURL(blob);$('gpuPreview').src=imageURL;$('gpuPreview').hidden=false;$('gpuPlayer').hidden=true;$('gpuEmpty').hidden=true;lock();}
-const prompt='Single continuous photorealistic locked-camera shot. A person inside a tablet display naturally blinks and looks toward the tabletop. Their left arm reaches through the screen, fully connected to their shoulder, grips an open metallic emblem lying flat on the wood and stands it upright. Their right hand flicks the side of the emblem, spinning it rapidly around its vertical axis. The tabletop and room are visible through the open spaces. Both hands return into the tablet. Preserve identity, outfit, hand anatomy, the exact emblem outline, perspective and lighting. Natural continuous movement, convincing contact, no floating limbs, morphing, dissolves or cuts.';
+const prompt='Single continuous photorealistic shot with a stationary camera. A man inside an upright tablet on a wooden library table breathes, blinks and looks at a smartphone lying flat in front of the tablet. His right hand and forearm emerge through the display, remain anatomically connected to his body, reach down, grip and lift the smartphone with natural finger movement, then retract into the screen holding it. The tablet, table, room and lighting remain stationary. Preserve the man’s identity, clothing and proportions, natural contact shadows and depth. No floating hands, extra fingers, duplicated phone, cuts, morphing or image tilting.';
 $('gpuPreset').onclick=()=>{$('gpuPrompt').value=prompt;status('Example prompt loaded. Upload your own starting frame.');};
 $('gpuImage').onchange=()=>{try{const f=$('gpuImage').files[0];if(f)preview(f);}catch(e){status(e.message);}};
 function b64(blob){return new Promise((ok,bad)=>{const r=new FileReader();r.onerror=bad;r.onload=()=>ok(String(r.result).split(',')[1]);r.readAsDataURL(blob);});}
@@ -39,6 +39,13 @@ $('gpuForm').onsubmit=async e=>{e.preventDefault();if(busy||active||!image||!con
  catch(e){status('Submission not confirmed: '+e.message+' Do not resubmit until you have checked the GPU dashboard.');active=true;$('gpuApprove').checked=false;}
  finally{busy=false;lock();}
 };
+$('gpuHealth').onclick=async()=>{
+ const btn=$('gpuHealth'), result=$('gpuHealthResult');btn.disabled=true;result.textContent='Checking endpoint without requesting a GPU render…';
+ try{const d=await(await request('health')).json();
+ result.textContent='Endpoint reachable. Queued: '+d.queued+'; running: '+d.running+'. This does not verify the video model or worker build. No render submitted.';
+ }catch(e){result.textContent='Connection check failed: '+e.message+' No render submitted.';}
+ finally{btn.disabled=false;}
+};
 $('gpuRefresh').onclick=check;
 $('gpuCancel').onclick=async()=>{if(!job||!confirm('Request cancellation? Compute already used may still be billed.'))return;
  try{await post('cancel/'+encodeURIComponent(job),{});await check();}catch(e){status(e.message);}};
@@ -47,3 +54,4 @@ $('gpuCancel').onclick=async()=>{if(!job||!confirm('Request cancellation? Comput
  if(job){active=true;await check();}
  }catch(e){$('gpuReady').textContent='Configuration unavailable';status(e.message);}finally{lock();}})();
 })();
+
