@@ -79,6 +79,43 @@ class CloudTests(unittest.TestCase):
         with patch.object(cloud_video,'api',return_value={}) as api:
             self.assertTrue(self.call('/cloud-video/health')['status'].startswith('400'))
             api.assert_called_once_with('health')
+    def test_quality_requires_separate_endpoint_and_consent(self):
+        self.owner.login()
+        d={**self.data,'profile':'quality','hourly':4.0}
+        with patch.dict(os.environ,{'MK1_QUALITY_GPU_ENDPOINT_ID':'test-endpoint','MK1_QUALITY_GPU_HOURLY_USD':'4'}),patch.object(cloud_video,'api') as api:
+            self.assertFalse(json.loads(self.call('/cloud-video/config')['body'])['quality']['ready'])
+            self.assertTrue(self.call('/cloud-video/submit','POST',d)['status'].startswith('400'))
+            api.assert_not_called()
+        with patch.dict(os.environ,{'MK1_QUALITY_GPU_ENDPOINT_ID':'quality-endpoint','MK1_QUALITY_GPU_HOURLY_USD':'4'}),patch.object(cloud_video,'api') as api:
+            self.assertTrue(json.loads(self.call('/cloud-video/config')['body'])['quality']['ready'])
+            for changed in ({'approved':False},{'hourly':1.2},{'profile':'unsafe'}):
+                self.assertTrue(self.call('/cloud-video/submit','POST',{**d,**changed})['status'].startswith('400'))
+            api.assert_not_called()
+    def test_quality_route_retains_correct_endpoint_and_model(self):
+        self.owner.login()
+        mp4=b'\0\0\0\x18ftypisom'+b'\0'*16
+        d={**self.data,'profile':'quality','hourly':4.0}
+        complete={'status':'COMPLETED','output':{'video_b64':base64.b64encode(mp4).decode(),'model':'Wan2.2-I2V-A14B'}}
+        with patch.dict(os.environ,{'MK1_QUALITY_GPU_ENDPOINT_ID':'quality-endpoint','MK1_QUALITY_GPU_HOURLY_USD':'4'}),patch.object(cloud_video,'api',side_effect=[
+            {'jobs':{'inQueue':0,'inProgress':0}},
+            {'id':'job-2','status':'IN_QUEUE'},
+            {'status':'IN_PROGRESS'},complete,{'status':'CANCELLED'}, {'status':'COMPLETED','output':{'video_b64':base64.b64encode(mp4).decode(),'model':'Wan2.2-TI2V-5B'}}
+        ]) as api:
+            self.assertTrue(self.call('/cloud-video/health/quality')['status'].startswith('200'))
+            response=self.call('/cloud-video/submit','POST',d)
+            self.assertEqual(json.loads(response['body'])['id'],'quality~job-2')
+            self.assertEqual(api.call_args.args[2]['policy']['executionTimeout'],1800000)
+            self.assertEqual(json.loads(self.call('/cloud-video/status/quality~job-2')['body'])['status'],'IN_PROGRESS')
+            self.assertEqual(self.call('/cloud-video/download/quality~job-2')['body'],mp4)
+            self.assertEqual(json.loads(self.call('/cloud-video/cancel/quality~job-2','POST',{})['body'])['status'],'CANCELLED')
+            self.assertTrue(self.call('/cloud-video/download/quality~job-2')['status'].startswith('400'))
+            self.assertTrue(all(c.kwargs.get('profile')=='quality' for c in api.call_args_list))
+    def test_quality_job_blocks_standard_duplicate(self):
+        self.owner.login()
+        with patch.dict(os.environ,{'MK1_QUALITY_GPU_ENDPOINT_ID':'quality-endpoint','MK1_QUALITY_GPU_HOURLY_USD':'4'}),patch.object(cloud_video,'api',side_effect=[{'id':'job-q','status':'IN_QUEUE'},{'status':'IN_PROGRESS'}]) as api:
+            self.assertTrue(self.call('/cloud-video/submit','POST',{**self.data,'profile':'quality','hourly':4.0})['status'].startswith('202'))
+            self.assertTrue(self.call('/cloud-video/submit','POST',self.data)['status'].startswith('400'))
+            self.assertEqual(api.call_args.kwargs,{'profile':'quality'})
     def test_bad_id_not_forwarded(self):
         with patch.object(cloud_video,'api') as api:
             with self.assertRaises(cloud_video.CloudError): cloud_video.download('../bad')

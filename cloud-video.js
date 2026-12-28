@@ -2,11 +2,11 @@
 (()=>{
 const $=id=>document.getElementById(id), csrf=$('gpuCsrf').value;
 const key='mk1-cloud-video-job-v1';
-let videoBlob=null,videoName='MK1-AI-video.mp4';let config={ready:false},image=null,imageURL='',videoURL='',job='',timer=0,busy=false,checking=false,active=false;
+let videoBlob=null,videoName='MK1-AI-video.mp4';let config={ready:false},profiles={standard:{ready:false},quality:{ready:false}},image=null,imageURL='',videoURL='',job='',timer=0,busy=false,checking=false,active=false;
 try{job=localStorage.getItem(key)||'';}catch{}
 const status=s=>$('gpuStatus').textContent=s;
 const save=id=>{job=id;try{localStorage.setItem(key,id)}catch{}};
-const lock=()=>{$('gpuGo').disabled=!config.ready||!image||busy||active;$('gpuRefresh').hidden=!job;$('gpuCancel').hidden=!job||!active;};
+const lock=()=>{$('gpuProfile').disabled=busy||active;$('gpuGo').disabled=!config.ready||!image||busy||active;$('gpuRefresh').hidden=!job;$('gpuCancel').hidden=!job||!active;};
 async function request(path,options={}){const res=await fetch('/cloud-video/'+path,options);if(!res.ok)throw Error(await res.text());return res;}
 function post(path,data){return request(path,{method:'POST',headers:{'Content-Type':'application/json','X-Studio-CSRF':csrf},body:JSON.stringify(data)});}
 function preview(blob){if(blob.size>3*1024*1024||!['image/jpeg','image/png','image/webp'].includes(blob.type))throw Error('Choose a supported image under 3 MB.');image=blob;if(imageURL)URL.revokeObjectURL(imageURL);imageURL=URL.createObjectURL(blob);$('gpuPreview').src=imageURL;$('gpuPreview').hidden=false;$('gpuPlayer').hidden=true;$('gpuEmpty').hidden=true;lock();}
@@ -23,7 +23,7 @@ async function check(){
  try{const d=await(await request('status/'+encodeURIComponent(job))).json();
  active=!terminal.has(d.status);status({IN_QUEUE:'Queued — waiting for GPU.',IN_PROGRESS:'Generating original video frames…',COMPLETED:'Retrieving completed video…',FAILED:'Generation failed. '+d.message,CANCELLED:'Job cancelled.',TIMED_OUT:'The execution time limit was reached.'}[d.status]||'Waiting for status.');
  if(d.status==='COMPLETED'){
- const result=await(await request('download/'+encodeURIComponent(job))).blob();videoBlob=result;videoName=MKMedia.name('MK1-AI-video.mp4');
+ const result=await(await request('download/'+encodeURIComponent(job))).blob();videoBlob=result;videoName=MKMedia.name(job.startsWith('quality~')?'MK1-A14B-video.mp4':'MK1-5B-video.mp4');
  if(videoURL)URL.revokeObjectURL(videoURL);videoURL=URL.createObjectURL(result);
  $('gpuPlayer').src=videoURL;$('gpuPlayer').hidden=false;$('gpuPreview').hidden=true;$('gpuEmpty').hidden=true;
  $('gpuDownload').href=videoURL;$('gpuDownload').download=videoName;$('gpuDownload').hidden=false;$('saveVideo').hidden=false;$('editVideo').hidden=false;
@@ -35,15 +35,16 @@ async function check(){
 }
 $('gpuForm').onsubmit=async e=>{e.preventDefault();if(busy||active||!image||!config.ready)return;
  if(!$('gpuRights').checked||!$('gpuApprove').checked){status('Confirm image rights and compute charges.');return;}
- if(!confirm('Start one paid GPU render? Startup and execution may incur charges even if the result is unsuccessful.'))return;
+ const profile=$('gpuProfile').value;
+ if(!confirm('Start one paid '+(profile==='quality'?'higher-quality A14B':'standard 5B')+' GPU render? Up to '+config.timeout_minutes+' minutes of execution at the configured owner rate. Startup and execution may incur charges even if unsuccessful.'))return;
  busy=true;lock();status('Submitting one GPU job…');
- try{const d=await(await post('submit',{image:await b64(image),prompt:$('gpuPrompt').value,seconds:Number($('gpuSeconds').value),hourly:config.hourly,authorized:true,approved:true})).json();save(d.id);active=true;$('gpuDownload').hidden=true;$('saveVideo').hidden=true;$('editVideo').hidden=true;status('Job queued.');await check();}
+ try{const d=await(await post('submit',{image:await b64(image),prompt:$('gpuPrompt').value,seconds:Number($('gpuSeconds').value),hourly:config.hourly,profile,authorized:true,approved:true})).json();save(d.id);active=true;$('gpuDownload').hidden=true;$('saveVideo').hidden=true;$('editVideo').hidden=true;status('Job queued.');await check();}
  catch(e){status('Submission not confirmed: '+e.message+' Do not resubmit until you have checked the GPU dashboard.');active=true;}
  finally{busy=false;lock();}
 };
 $('gpuHealth').onclick=async()=>{
  const btn=$('gpuHealth'), result=$('gpuHealthResult');btn.disabled=true;result.textContent='Checking endpoint without requesting a GPU render…';
- try{const d=await(await request('health')).json();
+ try{const d=await(await request($('gpuProfile').value==='quality'?'health/quality':'health')).json();
  result.textContent='Endpoint reachable. Queued: '+d.queued+'; running: '+d.running+'. This does not verify the video model or worker build. No render submitted.';
  }catch(e){result.textContent='Connection check failed: '+e.message+' No render submitted.';}
  finally{btn.disabled=false;}
@@ -51,10 +52,20 @@ $('gpuHealth').onclick=async()=>{
 $('gpuRefresh').onclick=check;
 $('gpuCancel').onclick=async()=>{if(!job||!confirm('Request cancellation? Compute already used may still be billed.'))return;
  try{await post('cancel/'+encodeURIComponent(job),{});await check();}catch(e){status(e.message);}};
-(async()=>{try{config=await(await request('config')).json();$('gpuReady').textContent=config.ready?'Configured — live worker not yet verified':'Not connected';$('gpuReady').className=config.ready?'ready':'missing';$('gpuInfo').textContent=config.ready?'Server-held connection. Billing begins only when a worker starts.':'Set the GPU endpoint ID, API key and hourly rate in the server environment.';
- if(config.ready)$('gpuCost').textContent='$'+(config.hourly*config.timeout_minutes/60).toFixed(2)+' at '+config.timeout_minutes+' min';
+function showProfile(){
+ config=profiles[$('gpuProfile').value]||{ready:false};
+ $('gpuReady').textContent=config.ready?'Configured — live worker not yet verified':'Not connected';
+ $('gpuReady').className=config.ready?'ready':'missing';
+ $('gpuInfo').textContent=config.ready?'Server-held connection. Billing begins only when a worker starts.':'Set the selected endpoint ID, API key and hourly rate in Render.';
+ $('gpuCost').textContent=config.ready?'$'+(config.hourly*config.timeout_minutes/60).toFixed(2)+' at '+config.timeout_minutes+' min':'Not configured';
+ lock();
+}
+$('gpuProfile').onchange=()=>{showProfile();$('gpuHealthResult').textContent='';};
+(async()=>{try{const c=await(await request('config')).json();profiles={standard:c,quality:c.quality||{ready:false}};
+ $('gpuProfile').options[1].disabled=!profiles.quality.ready;
+ $('qualityInfo').textContent=profiles.quality.ready?'A14B uses a larger image-to-video model. Longer processing and higher charges are possible.':'Higher quality not connected yet. Configure the separate A14B endpoint in Render.';
+ if(job&&job.startsWith('quality~'))$('gpuProfile').value='quality';
+ showProfile();
  if(job){active=true;await check();}
  }catch(e){$('gpuReady').textContent='Configuration unavailable';status(e.message);}finally{lock();}})();
 })();
-
-

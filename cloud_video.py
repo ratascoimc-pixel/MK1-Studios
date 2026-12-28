@@ -7,6 +7,7 @@ MAX_REQUEST = 5 * 1024 * 1024
 MAX_RESPONSE = 10 * 1024 * 1024
 MAX_VIDEO = 6 * 1024 * 1024
 TIMEOUT_MS = 900000
+QUALITY_TIMEOUT_MS = 1800000
 ID = re.compile(r'^[A-Za-z0-9_-]{1,128}$')
 TERMINAL = {'COMPLETED','FAILED','CANCELLED','TIMED_OUT'}
 GATE = threading.Lock()
@@ -21,21 +22,24 @@ class CloudHTTPError(CloudError):
         self.code=code
         super().__init__('GPU service returned HTTP '+str(code)+'. Check the endpoint and job status.')
 
-def config():
-    endpoint = os.getenv('MK1_GPU_ENDPOINT_ID','').strip()
-    key = os.getenv('MK1_GPU_API_KEY','').strip()
-    try: hourly = float(os.getenv('MK1_GPU_HOURLY_USD',''))
+def config(profile='standard'):
+    if profile not in ('standard','quality'): raise CloudError('Unknown rendering mode.')
+    prefix='MK1_GPU' if profile=='standard' else 'MK1_QUALITY_GPU'
+    endpoint = os.getenv(prefix+'_ENDPOINT_ID','').strip()
+    key = os.getenv(prefix+'_API_KEY','').strip() or (os.getenv('MK1_GPU_API_KEY','').strip() if profile=='quality' else '')
+    try: hourly = float(os.getenv(prefix+'_HOURLY_USD',''))
     except ValueError: hourly = 0
     return {'endpoint': endpoint, 'key':key, 'hourly': hourly if 0 < hourly < 100 else 0,
-            'ready': bool(ID.fullmatch(endpoint) and key and 0 < hourly < 100)}
+            'ready': bool(ID.fullmatch(endpoint) and key and 0 < hourly < 100 and (profile=='standard' or endpoint!=os.getenv('MK1_GPU_ENDPOINT_ID','').strip()))}
 
 def public_config():
-    c=config()
-    return {'ready':c['ready'],'hourly':c['hourly'], 'timeout_minutes':TIMEOUT_MS//60000}
+    c=config(); q=config('quality')
+    return {'ready':c['ready'],'hourly':c['hourly'], 'timeout_minutes':TIMEOUT_MS//60000,
+        'quality':{'ready':q['ready'],'hourly':q['hourly'],'timeout_minutes':QUALITY_TIMEOUT_MS//60000}}
 
-def connection_health():
+def connection_health(profile='standard'):
     # Runpod's GET health route is read-only: it never submits an inference job.
-    h=api('health')
+    h=route_api(profile,'health')
     jobs=h.get('jobs')
     if not isinstance(jobs,dict) or any(type(jobs.get(k)) is not int or jobs[k]<0 for k in ('inQueue','inProgress')):
         raise CloudError('GPU endpoint responded but queue health could not be verified.')
@@ -57,8 +61,8 @@ def validate(d):
     seconds=d.get('seconds')
     if type(seconds) is not int or seconds not in (3,5): raise CloudError('Choose 3 or 5 seconds.')
     if d.get('authorized') is not True or d.get('approved') is not True: raise CloudError('Confirm image rights and compute charges.')
-    c=config()
-    if not c['ready']: raise CloudError('GPU endpoint, API key and hourly rate must be configured first.')
+    c=config(d.get('profile','standard'))
+    if not c['ready']: raise CloudError('Selected GPU endpoint, API key and hourly rate must be configured first.')
     if d.get('hourly') != c['hourly']: raise CloudError('Compute rate changed. Reload the page and review it.')
     raw=d.get('image')
     if not isinstance(raw,str) or len(raw)>MAX_IMAGE*4//3+8: raise CloudError('Choose an image under 3 MB.')
@@ -73,8 +77,8 @@ def validate(d):
     except Exception: raise CloudError('Invalid image. Choose a JPEG, PNG or WebP, at least 128 pixels per side.') from None
     return {'prompt':prompt.strip(),'seconds':seconds,'image_b64':base64.b64encode(buf.getvalue()).decode('ascii')}
 
-def api(path, method='GET', payload=None):
-    c=config()
+def api(path, method='GET', payload=None, profile='standard'):
+    c=config(profile)
     if not c['ready']: raise CloudError('GPU endpoint is not configured.')
     # Only this server-controlled host is reachable using the secret. Never accept a URL from a browser.
     req=urllib.request.Request('https://api.runpod.ai/v2/'+c['endpoint']+'/'+path,
@@ -90,6 +94,16 @@ def api(path, method='GET', payload=None):
     except urllib.error.HTTPError as e:
         raise CloudHTTPError(e.code) from None
     except (OSError,ValueError): raise CloudError('GPU connection interrupted. Check the provider dashboard before submitting again.') from None
+
+def route_api(profile,*args):
+    return api(*args) if profile=='standard' else api(*args,profile=profile)
+
+def split_job(token):
+    if not isinstance(token,str): raise CloudError('Invalid job ID.')
+    profile='quality' if token.startswith('quality~') else 'standard'
+    jid=token[8:] if profile=='quality' else token
+    if not ID.fullmatch(jid): raise CloudError('Invalid job ID.')
+    return profile,jid
 
 def _worker_error(d):
     """Only return bounded diagnostic text, never the input or video payload."""
@@ -112,9 +126,9 @@ def _worker_error(d):
     if not parts:
         return 'Runpod reported a failed job but returned no diagnostic details. Check the request and worker logs before retrying.'
     detail='\n'.join(parts)
-    c=config()
-    if c['key']:
-        detail=detail.replace(c['key'],'[redacted]')
+    for profile in ('standard','quality'):
+        c=config(profile)
+        if c['key']: detail=detail.replace(c['key'],'[redacted]')
     detail=re.sub(r'(?i)(bearer\s+)[^\s,;]+',r'\1[redacted]',detail)
     detail=re.sub(r'(?i)((?:api[_-]?key|access[_-]?token|password|secret)\s*[:=]\s*["\x27]?)[^\s,"\x27;]+',r'\1[redacted]',detail)
     detail=re.sub(r'(?i)https?://[^\s<>"\x27]+','[URL redacted]',detail)
@@ -134,27 +148,29 @@ def public_status(d):
     return {'status':status,'execution_ms':max(0,d.get('executionTime',0)) if type(d.get('executionTime')) in (int,float) else 0,
             'message':_worker_error(d) if status=='FAILED' else ''}
 
-def _job_status(jid):
+def _job_status(token):
+    profile,jid=split_job(token)
     try:
-        return public_status(api('status/'+jid))
+        return public_status(route_api(profile,'status/'+jid))
     except CloudHTTPError as exc:
         if exc.code!=404: raise
         # A 404 can mean an expired job OR a bad endpoint. Only unlock when
         # read-only endpoint health independently confirms no pending work.
         try:
-            h=api('health')
+            h=route_api(profile,'health')
         except CloudError:
             raise CloudError('Saved job and endpoint health are unavailable. Verify the configured Runpod endpoint and API key. No new render was sent.') from None
         jobs=h.get('jobs')
         if not isinstance(jobs,dict) or any(type(jobs.get(k)) is not int or jobs[k]<0 for k in ('inQueue','inProgress')):
             raise CloudError('Runpod answered but queue health is unclear. Check its dashboard before retrying. No new render was sent.')
-        if jobs['inQueue'] or jobs['inProgress'] or (ACTIVE==jid and time.time()-ACTIVE_SINCE<60):
+        if jobs['inQueue'] or jobs['inProgress'] or (ACTIVE==token and time.time()-ACTIVE_SINCE<60):
             raise CloudError('The saved job is missing but Runpod may still have work running. Check its Requests tab before retrying. No new render was sent.')
         return {'status':'FAILED','execution_ms':0,'message':'Previous job no longer exists or its results expired. Runpod endpoint is reachable and reports an empty queue. No new render was sent. Check the previous job in Runpod before starting another paid render.'}
 
 def submit(d):
     global ACTIVE, ACTIVE_SINCE
     inp=validate(d)
+    profile=d.get('profile','standard')
     with GATE:
         now=time.time(); SUBMISSIONS[:]=[t for t in SUBMISSIONS if now-t<3600]
         if len(SUBMISSIONS)>=3: raise CloudError('Three-job hourly limit reached.')
@@ -166,26 +182,27 @@ def submit(d):
         SUBMISSIONS.append(now)
         ACTIVE='uncertain'
         ACTIVE_SINCE=now
-        r=api('run','POST',{'input':inp,'policy':{'executionTimeout':TIMEOUT_MS,'ttl':3600000}})
+        r=route_api(profile,'run','POST',{'input':inp,'policy':{'executionTimeout':QUALITY_TIMEOUT_MS if profile=='quality' else TIMEOUT_MS,'ttl':3600000}})
         jid=r.get('id','')
         if not isinstance(jid,str) or not ID.fullmatch(jid): raise CloudError('No valid job ID returned. Check the GPU dashboard before retrying.')
-        ACTIVE=jid
-        return {'id':jid,**public_status(r)}
+        ACTIVE=('quality~'+jid) if profile=='quality' else jid
+        return {'id':ACTIVE,**public_status(r)}
 
 def status(jid):
-    if not ID.fullmatch(jid): raise CloudError('Invalid job ID.')
+    split_job(jid)
     result=_job_status(jid)
     if result['status']=='FAILED': result['message']+=' Request ID: '+jid
     return result
 
 def cancel(jid):
-    if not ID.fullmatch(jid): raise CloudError('Invalid job ID.')
-    return public_status(api('cancel/'+jid,'POST',{}))
+    profile,jid=split_job(jid)
+    return public_status(route_api(profile,'cancel/'+jid,'POST',{}))
 
 def download(jid):
-    if not ID.fullmatch(jid): raise CloudError('Invalid job ID.')
-    r=api('status/'+jid)
+    profile,jid=split_job(jid)
+    r=route_api(profile,'status/'+jid)
     if public_status(r)['status']!='COMPLETED': raise CloudError('Video not ready or result expired.')
+    if profile=='quality' and r['output'].get('model')!='Wan2.2-I2V-A14B': raise CloudError('Selected quality endpoint returned the wrong model. Check the worker deployment.')
     try:
         raw=base64.b64decode(r['output']['video_b64'],validate=True)
         if not 16<=len(raw)<=MAX_VIDEO or raw[4:8]!=b'ftyp': raise ValueError()
