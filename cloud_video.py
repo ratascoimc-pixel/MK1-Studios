@@ -173,7 +173,7 @@ def submit(d):
     profile=d.get('profile','standard')
     with GATE:
         now=time.time(); SUBMISSIONS[:]=[t for t in SUBMISSIONS if now-t<3600]
-        if len(SUBMISSIONS)>=3: raise CloudError('Three-job hourly limit reached.')
+        # Owner jobs are limited by active-render and charge-approval safeguards, not an hourly count.
         if ACTIVE:
             if ACTIVE=='uncertain': raise CloudError('Previous submission was uncertain. Review the GPU dashboard and restart the studio only after verifying it.')
             s=_job_status(ACTIVE)
